@@ -20,6 +20,8 @@ async function openBrowser() {
   if (!program) throw new Error('No Edge or Chrome found. Set BROWSER to its full path.');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'drh-tracker-'));
   const child = spawn(program, [
+    // As on a computer with a mouse, also where there is none, like on GitHub's.
+    '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--remote-debugging-port=0', '--user-data-dir=' + profile, ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
