@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Versions, downloads, pull requests and review comments of Dungeon Rampage Haxe mods.">
+  <title>DRH Mods Tracker</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="bar wrap">
+      <a class="name" href="#/">DRH Mods Tracker</a>
+      <div class="controls">
+        <a class="button" id="all-mods" href="#/">All mods</a>
+        <a class="button" id="all-developers" href="#/all_developers">All developers</a>
+        <form id="pick">
+          <div class="box">
+            <input id="user" type="text" role="combobox" aria-expanded="false" aria-controls="users" aria-autocomplete="list"
+                   autocomplete="off" spellcheck="false" autocapitalize="off"
+                   placeholder="GitHub user or profile link" aria-label="GitHub user or profile link">
+            <button type="button" class="clear" id="clear-user" aria-label="Clear" title="Clear"></button>
+            <ul id="users" role="listbox" aria-label="Developers" hidden></ul>
+          </div>
+          <button class="primary">Show mods</button>
+        </form>
+      </div>
+    </div>
+    <nav id="links" aria-label="DRH links"></nav>
+  </header>
+  <main id="page" class="wrap">
+    <noscript>This page needs JavaScript.</noscript>
+  </main>
+  <footer><p id="foot" class="wrap"></p></footer>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

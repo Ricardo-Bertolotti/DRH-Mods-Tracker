@@ -1,0 +1,47 @@
+# Refreshes the data, tests the page after a change, and publishes it.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect the data
+        run: node src/tools/build-data.js
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Test the page
+        # Only after a change. The timed runs bring new data, not new code.
+        if: github.event_name != 'schedule'
+        run: node src/qa/run.js
+      - name: Gather the page
+        # The run number makes browsers fetch the files that belong to this page, never older ones they kept.
+        run: |
+          mkdir site
+          cp src/index.html src/style.css src/app.js src/data.js site/
+          sed -i -E "s/(style\.css|data\.js|app\.js)\"/\1?v=$GITHUB_RUN_ID\"/" site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
