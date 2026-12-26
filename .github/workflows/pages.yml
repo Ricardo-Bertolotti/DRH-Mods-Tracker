@@ -38,8 +38,8 @@ jobs:
         # The run number makes browsers fetch the files that belong to this page, never older ones they kept.
         run: |
           mkdir site
-          cp src/index.html src/style.css src/app.js src/data.js site/
-          sed -i -E "s/(style\.css|data\.js|app\.js)\"/\1?v=$GITHUB_RUN_ID\"/" site/index.html
+          cp src/index.html src/style.css src/app.js src/live.js src/data.js site/
+          sed -i -E "s/(style\.css|data\.js|live\.js|app\.js)\"/\1?v=$GITHUB_RUN_ID\"/" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

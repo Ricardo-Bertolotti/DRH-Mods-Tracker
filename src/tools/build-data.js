@@ -4,6 +4,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { parse, cleanHtml, notesOf, versionsIn, statusOf, entryOf, describe, isRelease, repoOf } = require('../live.js');
 
 const TOKEN = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
 const INDEX_OWNER = 'Tutez64';
@@ -53,17 +54,6 @@ async function inParallel(groups, work) {
   }));
 }
 
-const parse = text => {
-  try { return JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return null; }
-};
-
-// Pictures pasted in a comment have links that expire in minutes, so they become a note.
-const cleanHtml = html => html
-  .replace(/<a [^>]*>\s*<img [^>]*>\s*<\/a>/g, '<em>[picture, see it on GitHub]</em>')
-  .replace(/<img [^>]*>/g, '<em>[picture, see it on GitHub]</em>')
-  .replace(/https:\/\/private-user-images[^"'\s<]*/g, '')
-  .trim();
-
 async function pullRequests() {
   const numbers = [];
   let after = null;
@@ -101,18 +91,13 @@ async function pullRequests() {
 const login = node => (node.author ? node.author.login : 'ghost');
 
 function trimPullRequest(pr) {
-  const versions = pr.files.nodes
-    .map(f => /^mods\/([^/]+)\/([^/]+)\.json$/.exec(f.path))
-    .filter(Boolean)
-    .map(m => ({ id: m[1], version: m[2] }));
+  const versions = versionsIn(pr.files.nodes.map(f => f.path));
 
   const comments = [];
   let checkNotes = '';
   for (const c of pr.comments.nodes) {
     if (login(c) === 'github-actions') {
-      // The bot's report also holds the whole source diff. Only the notes above it are kept.
-      const report = /## mods\/[^\n]*\n+```\n([\s\S]*?)\n```/.exec(c.body);
-      if (report && c.body.includes('<!-- index-check -->')) checkNotes = report[1];
+      checkNotes = notesOf(c.body) || checkNotes;
       continue;
     }
     comments.push({ by: login(c), at: c.createdAt, url: c.url, kind: 'comment', html: cleanHtml(c.bodyHTML) });
@@ -135,14 +120,12 @@ function trimPullRequest(pr) {
   comments.sort((a, b) => a.at.localeCompare(b.at));
 
   const last = pr.commits.nodes[0] && pr.commits.nodes[0].commit;
-  const approved = pr.reviews.nodes.some(r => r.state === 'APPROVED');
-  let status = 'waiting';
-  if (pr.state === 'MERGED') status = approved ? 'approved' : 'merged';
-  else if (pr.state === 'CLOSED') status = 'closed';
-  else if (pr.reviewDecision === 'APPROVED') status = 'accepted';
-  else if (pr.reviewDecision === 'CHANGES_REQUESTED') {
-    status = last && last.committedDate > lastRequest ? 'resent' : 'changes';
-  }
+  const status = statusOf({
+    state: pr.state.toLowerCase(),
+    approved: pr.reviews.nodes.some(r => r.state === 'APPROVED'),
+    decision: pr.reviewDecision,
+    resent: last && last.committedDate > lastRequest,
+  });
 
   return {
     number: pr.number, title: pr.title, url: pr.url, by: login(pr), status,
@@ -162,16 +145,11 @@ async function readEntries(wanted) {
     group.forEach((w, i) => {
       const blob = data.repository['e' + i];
       const entry = blob && blob.text && parse(blob.text);
-      if (entry) found.set(w.id + '/' + w.version, entry);
+      if (entry) found.set(w.id + '/' + w.version, entryOf(entry));
     });
   });
   return found;
 }
-
-const repoOf = url => {
-  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url || '');
-  return m && { owner: m[1], name: m[2] };
-};
 
 async function readRepositories(sources) {
   const out = {};
@@ -234,19 +212,16 @@ async function main() {
     if (!mod.versions.has(version)) mod.versions.set(version, { version });
     return mod.versions.get(version);
   };
-  const describe = (mod, entry) => {
-    for (const key of ['name', 'author', 'description', 'source']) if (entry[key]) mod[key] = entry[key];
-  };
 
   // Proposed entries first, so what the catalog says wins.
   for (const [key, entry] of proposedEntries) {
     const mod = modOf(key.split('/')[0]);
     describe(mod, entry);
-    Object.assign(versionOf(mod, entry.version), { api: entry.api, drh: entry.drh, known: true });
+    Object.assign(versionOf(mod, key.split('/')[1]), { api: entry.api, drh: entry.drh, known: true });
   }
   for (const e of catalog.entries) {
     const mod = modOf(e.id);
-    describe(mod, e);
+    describe(mod, entryOf(e));
     Object.assign(versionOf(mod, e.version), {
       api: e.api, drh: e.drh, known: true, catalog: true, released: e.published, downloads: e.downloads,
       yanked: e.yanked || undefined,
@@ -265,7 +240,7 @@ async function main() {
     const repo = repos[mod.source];
     if (!repo) continue;
     for (const r of repo.releases.nodes) {
-      if (r.isDraft || !/^v?\d+\.\d+\.\d+/.test(r.tagName)) continue;
+      if (r.isDraft || !isRelease(r.tagName)) continue;
       const v = versionOf(mod, r.tagName.replace(/^v/, ''));
       const zips = r.releaseAssets.nodes.filter(a => a.name.endsWith('.zip'));
       v.git = true;
@@ -277,7 +252,7 @@ async function main() {
       if (!v.catalog) {
         const file = r.tagCommit && r.tagCommit.file;
         const own = file && file.object && file.object.text && parse(file.object.text);
-        if (own) Object.assign(v, { api: own.api, drh: own.drh, known: true });
+        if (own) Object.assign(v, { api: entryOf(own).api, drh: entryOf(own).drh, known: true });
       }
     }
     const head = repo.modJson && repo.modJson.text && parse(repo.modJson.text);

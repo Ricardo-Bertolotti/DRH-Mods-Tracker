@@ -14,12 +14,14 @@ function pack() {
     if (page.split(old).length !== 2) throw new Error('index.html must hold this once: ' + old);
     page = page.replace(old, () => text);
   };
-  const app = read('app.js');
-  if (app.includes('</') || app.includes('<!--')) throw new Error('app.js must not hold </ or <!--');
   put('<link rel="stylesheet" href="style.css">', `<style>\n${read('style.css')}</style>`);
   // In data.js a < only stands inside texts, so it can be written as a code there.
   put('<script src="data.js"></script>', `<script>\n${read('data.js').replaceAll('<', '\\u003c')}</script>`);
-  put('<script src="app.js"></script>', `<script>\n${app}</script>`);
+  for (const name of ['live.js', 'app.js']) {
+    const code = read(name);
+    if (code.includes('</') || code.includes('<!--')) throw new Error(name + ' must not hold </ or <!--');
+    put(`<script src="${name}"></script>`, `<script>\n${code}</script>`);
+  }
   return page;
 }
 

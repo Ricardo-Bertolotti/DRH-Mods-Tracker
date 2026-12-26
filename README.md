@@ -14,7 +14,7 @@ For each mod it shows
 - where its pull request stands, red when it was closed or needs changes, and the last comment from its reviews
 - a star for your favorites and an icon that copies the mod's link, ready to paste in DRH Launcher
 
-Click a mod for all its versions and all comments from its reviews. The page works on phones and computers, and its data is refreshed about every half hour.
+Click a mod for all its versions and all comments from its reviews. The page works on phones and computers, and reads the newest from GitHub each time you open or refresh it.
 
 ## Guide
 

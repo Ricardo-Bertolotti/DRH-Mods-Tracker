@@ -4,6 +4,7 @@
 const path = require('path');
 const { openBrowser } = require('./browser.js');
 const { serve } = require('./serve.js');
+const { readData, quiet, scriptOf } = require('../qa/fake-github.js');
 
 const DEVELOPER = 'Ricardo-Bertolotti';
 const PICTURES = path.join(__dirname, '..', '..', 'docs', 'pictures');
@@ -28,6 +29,7 @@ const onlyOwn = `(name => {
       const page = await browser.openPage();
       await page.size(width, height, width < 500);
       await page.call('Page.addScriptToEvaluateOnNewDocument', { source: onlyOwn });
+      await page.call('Page.addScriptToEvaluateOnNewDocument', { source: scriptOf(quiet(readData())) });
       await page.open(`http://127.0.0.1:${server.address().port}/#/${DEVELOPER}`);
       await page.run(() => {
         const menu = document.querySelector('details.menu');

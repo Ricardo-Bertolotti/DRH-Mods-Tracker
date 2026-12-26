@@ -2,7 +2,8 @@
 (() => {
   const REVIEWER = 'Tutez64';
   const HEX = 'https://github.com/Tutez64/';
-  const data = window.DRH_DATA;
+  const base = window.DRH_DATA; // from data.js
+  let data; // the same with what GitHub said since
   const page = document.getElementById('page');
   const userInput = document.getElementById('user');
 
@@ -151,6 +152,7 @@
 
   const developers = new Map();
   function gatherDevelopers() {
+    developers.clear();
     const add = (name, mod) => {
       const key = name.toLowerCase();
       if (!developers.has(key)) developers.set(key, { name, nicks: new Set(), mods: new Set() });
@@ -879,6 +881,21 @@
     };
   }
 
+  // The line under the header
+  function showLinks() {
+    const { drh, api, launcher } = data.latest;
+    const release = (name, text, item) => [link(HEX + name, text), item.version, day(item.date)];
+    document.getElementById('links').replaceChildren(tiles('wrap', [
+      release('Dungeon-Rampage-Haxe', 'DRH', { version: 'V' + drh.version, date: drh.date }),
+      release('DRH-Mod-API', 'API', api),
+      release('DRH-Launcher', 'DRH Launcher', launcher),
+      [link(HEX + 'DRH-Mods-Index', 'HEX Mods Index'), plural(data.mods.filter(m => m.current).length, 'mod'), 'in catalog'],
+      [link(HEX + 'Dungeon-Rampage-Haxe/blob/master/docs/making-a-mod.md', 'Making a mod'), 'Guide', 'by Tutez'],
+      [link(HEX + 'DRH-Mod-API/blob/master/docs/api.md', 'API reference'), 'Guide', 'by Tutez'],
+      [link('https://www.gnu.org/licenses/gpl-3.0.html', 'License'), 'GPL 3.0', 'for DRH mods'],
+    ]));
+  }
+
   // ---- Addresses: #/ every mod, #/all_developers, #/user their mods, #/user/mod_id one mod ----
 
   const scrolls = new Map(); // where each page was left, for going back
@@ -886,13 +903,20 @@
   function route() {
     if (here) scrolls.set(here, scrollY);
     here = location.hash || '#/';
+    const shown = draw();
+    scrollTo(0, shown.mod ? 0 : scrolls.get(here) || 0);
+    refresh(shown);
+  }
+
+  // Shows the page of the address and says which developer and mod it is about.
+  function draw() {
     const [, user, modId] = here.split('/').map(part => {
       try { return decodeURIComponent(part); } catch { return part; }
     });
     const dev = user && findDeveloper(user);
     const mod = dev && modId && dev.mods.find(m => m.id === modId);
     if (!mod) cameFromAll = !user;
-    userInput.value = dev ? dev.name : !user || user === DEVELOPERS ? '' : user;
+    if (document.activeElement !== userInput) userInput.value = dev ? dev.name : !user || user === DEVELOPERS ? '' : user;
     fits = [];
     if (mod) showMod(dev, mod);
     else if (dev) showDeveloper(dev);
@@ -904,34 +928,62 @@
     light('all-developers', user && !dev);
     const title = mod ? mod.name : dev ? dev.name : user ? 'Developers' : '';
     document.title = (title ? title + ' - ' : '') + 'DRH Mods Tracker';
-    scrollTo(0, mod ? 0 : scrolls.get(here) || 0);
+    return { dev, mod };
+  }
+
+  // ---- What GitHub says right now ----
+
+  let said = ''; // the data on the page as text, to see whether an answer brings anything new
+  function use(next) {
+    said = JSON.stringify(next);
+    data = next;
+    data.mods.forEach(prepare);
+    gatherDevelopers();
+    showLinks();
+  }
+
+  // Asks GitHub each time a page is opened. The table is drawn again only when something is new.
+  let asked = 0;
+  async function refresh({ dev, mod }) {
+    const turn = ++asked;
+    foot('Reading the newest from GitHub.');
+    const answer = await window.DRH_LIVE.read(base, mod ? [mod] : dev ? dev.mods : []);
+    if (turn !== asked) return; // another page was opened meanwhile
+    if (JSON.stringify(answer.data) !== said) {
+      use(answer.data);
+      const place = scrollY, typing = document.activeElement;
+      const field = page.contains(typing) && typing.matches('.box input') && [typing.selectionStart, typing.selectionEnd];
+      draw();
+      if (field) {
+        const input = page.querySelector('.box input');
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(...field);
+      }
+      scrollTo(0, place);
+    }
+    const until = answer.limited && new Date(answer.limited);
+    foot(until ? `GitHub answers a visitor only so often, so some of this is older. Try again after ${two(until.getHours())}:${two(until.getMinutes())}.`
+      : answer.failed ? 'GitHub could not be reached, so this can be older.' : '', answer.at);
+  }
+
+  function foot(note, at) {
+    document.getElementById('foot').replaceChildren(...[
+      note ? tinted('warn', note + ' ') : '',
+      at ? ['Read from GitHub ', time(at), '. '] : '',
+      'All downloads together were counted ', time(base.generated), ', and a profile or a mod counts its own again when you open it. ',
+      'Times are in your time zone. Catalog data from the ',
+      link(HEX + 'DRH-Mods-Index', 'DRH Mods Index'), ', ',
+      link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), '.'].flat().filter(Boolean));
   }
 
   // ---- Start ----
 
-  if (!data) {
+  if (!base) {
     page.replaceChildren(el('p', { class: 'warn' }, 'data.js is missing. Make it with build-data.js, see README.md.'));
     return;
   }
-  data.mods.forEach(prepare);
-  gatherDevelopers();
+  use(window.DRH_LIVE.known(base));
   setUpPicker();
-
-  const { drh, api, launcher } = data.latest;
-  const release = (name, text, item) => [link(HEX + name, text), item.version, day(item.date)];
-  document.getElementById('links').replaceChildren(tiles('wrap', [
-    release('Dungeon-Rampage-Haxe', 'DRH', { version: 'V' + drh.version, date: drh.date }),
-    release('DRH-Mod-API', 'API', api),
-    release('DRH-Launcher', 'DRH Launcher', launcher),
-    [link(HEX + 'DRH-Mods-Index', 'HEX Mods Index'), plural(data.mods.filter(m => m.current).length, 'mod'), 'in catalog'],
-    [link(HEX + 'Dungeon-Rampage-Haxe/blob/master/docs/making-a-mod.md', 'Making a mod'), 'Guide', 'by Tutez'],
-    [link(HEX + 'DRH-Mod-API/blob/master/docs/api.md', 'API reference'), 'Guide', 'by Tutez'],
-    [link('https://www.gnu.org/licenses/gpl-3.0.html', 'License'), 'GPL 3.0', 'for DRH mods'],
-  ]));
-  document.getElementById('foot').replaceChildren(
-    'Updated ', time(data.generated), '. Times are in your time zone. Catalog data from the ',
-    link(HEX + 'DRH-Mods-Index', 'DRH Mods Index'), ', ',
-    link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), '.');
 
   new ResizeObserver(() => fits.forEach(fit => fit())).observe(ruler);
   history.scrollRestoration = 'manual';

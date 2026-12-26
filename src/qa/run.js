@@ -1,6 +1,7 @@
 // Automatic tests of the whole page: node src/qa/run.js
+// Words behind it run only the groups that hold one of them: node src/qa/run.js live safety
 // Opens the page in a real browser without a window, uses it like a person would, and compares
-// what it shows with data.js. Results and pictures go to src/qa/results.
+// what it shows with data.js. Results and pictures go to src/qa/results. GitHub is played by fake-github.js.
 // A failed check ends the run with an error, so the GitHub Action publishes nothing then.
 'use strict';
 const fs = require('fs');
@@ -9,11 +10,13 @@ const { AsyncLocalStorage } = require('async_hooks');
 const { openBrowser } = require('../tools/browser.js');
 const { serve } = require('../tools/serve.js');
 const oneFile = require('../tools/one-file.js');
+const { readData, quiet, scriptOf } = require('./fake-github.js');
 
 const SOURCE = path.join(__dirname, '..');
 const RESULTS = path.join(__dirname, 'results');
 const text = fs.readFileSync(path.join(SOURCE, 'data.js'), 'utf8');
-const data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+const data = readData();
+const QUIET = quiet(data);
 
 // ---- What the page should show, worked out here on its own ----
 
@@ -57,6 +60,11 @@ const HELPERS = `
     await changed;
     await wait(0);
   };
+  window.settled = async () => {
+    const until = Date.now() + 5000;
+    do await wait(10); while (one('#foot').textContent.includes('Reading the newest') && Date.now() < until);
+    if (Date.now() >= until) throw new Error('The page never finished reading from GitHub');
+  };
   window.rowsOf = css => all(css + ' tbody tr').map(row => row.textContent).join('~');
 `;
 
@@ -69,9 +77,13 @@ async function checkData() {
   check('no passwords or private links', !/gh[opsu]_\w{20}|github_pat_|[?&]jwt=/.test(text));
 }
 
-async function start(page, url) {
+// Opens the page. scene is what GitHub answers, nothing new when left out.
+async function start(page, url, scene = QUIET, settle = true) {
+  if (page.scene) await page.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: page.scene });
+  page.scene = (await page.call('Page.addScriptToEvaluateOnNewDocument', { source: scriptOf(scene) })).identifier;
   await page.open(url);
   await page.call('Runtime.evaluate', { expression: HELPERS });
+  if (settle) await page.run(() => settled());
 }
 
 async function checkStart(page, home) {
@@ -361,7 +373,7 @@ async function checkSafety(page, home) {
       '<a href="javascript:window.harm=1">link</a><svg onload="window.harm=1"></svg><iframe srcdoc="x"></iframe></p>';
     window.DRH_DATA.prs[number].comments[0].html = bad;
     await go(address);
-    await wait(100);
+    await settled();
     const words = all('.comments .text').map(n => n.innerHTML).find(html => html.includes('hello'));
     return { words, harmed: Boolean(window.harm) };
   }, addressOf(talked), talked.prs.find(n => data.prs[n].comments.length));
@@ -374,7 +386,104 @@ async function checkSafety(page, home) {
     }
     return [...wrong];
   }, ['#/', '#/all_developers', addressOf(longest)]), []);
-  same('asks no other site for anything', [...new Set(page.requests)].filter(url => !/^(http:\/\/127\.0\.0\.1:|data:|about:|blob:)/.test(url)), []);
+  same('asks nobody but GitHub for anything', [...page.requests, ...await page.run(() => window.asked)].filter(url =>
+    !/^(http:\/\/127\.0\.0\.1:|data:|about:|blob:|https:\/\/(api\.github\.com|raw\.githubusercontent\.com|tutez64\.github\.io)\/)/.test(url)), []);
+}
+
+// What the page reads from GitHub each time it is opened
+async function checkLive(page, home) {
+  // A mod whose newest version has a pull request that is done
+  const parts = v => v.split('.').map(Number);
+  const newer = (a, b) => parts(b.version).reduce((diff, n, i) => diff || n - (parts(a.version)[i] || 0), 0);
+  const newest = mod => mod.versions.filter(v => v.git).sort(newer)[0];
+  const pullOf = mod => mod.prs.map(n => data.prs[n]).find(p => newest(mod) && p.versions.includes(mod.id + '/' + newest(mod).version));
+  const done = p => p && ['approved', 'merged'].includes(p.status);
+  const mod = data.mods.find(m => done(pullOf(m)) && m.prs.every(n => !/waiting|changes|resent|accepted/.test(data.prs[n].status)));
+  const pull = pullOf(mod), NOW = '2030-01-02T03:04:05Z', before = mod.versions.reduce((all, v) => all + (v.downloads || 0), 0);
+  const tutez = { user: { login: 'Tutez64' }, author_association: 'OWNER' };
+  const item = (number, more) => ({
+    number, title: 'QA', html_url: 'https://github.com/Tutez64/DRH-Mods-Index/pull/' + number, user: { login: 'Qa-New-Dev' },
+    state: 'open', created_at: NOW, updated_at: NOW, closed_at: null, pull_request: { merged_at: null }, ...more,
+  });
+  const commit = sha => [{ sha, commit: { committer: { date: '2030-01-01T00:00:00Z' } } }];
+  const file = (id, version) => [{ status: 'added', filename: `mods/${id}/${version}.json` }];
+  const place = (number, id, version) => `Tutez64/DRH-Mods-Index/refs/pull/${number}/head/mods/${id}/${version}.json`;
+  const repo = mod.source.split('/').slice(3).join('/');
+  const news = {
+    ...QUIET,
+    items: [item(99999), item(99998), item(pull.number, { user: { login: pull.by } })],
+    reviews: { [pull.number]: [{ ...tutez, state: 'CHANGES_REQUESTED', submitted_at: NOW, html_url: pull.url + '#pullrequestreview-1', body_html: '<p>QA asks for this<script>window.harm=1</script></p>' }] },
+    commits: { 99999: commit('aaa'), 99998: commit('bbb'), [pull.number]: commit('ccc') },
+    runs: { aaa: [{ status: 'completed', conclusion: 'success' }], bbb: [{ status: 'completed', conclusion: 'failure' }] },
+    files: { 99999: file('qa_new_mod', '1.0.0'), 99998: file('qa_odd_mod', '1.0.0'), [pull.number]: file(mod.id, newest(mod).version) },
+    raw: {
+      [place(99999, 'qa_new_mod', '1.0.0')]: { name: 'QA New Mod', author: 'QA', description: 'New', source: 'https://github.com/Qa-New-Dev/QA', api: '1.8.0', drh: '21' },
+      [place(99998, 'qa_odd_mod', '1.0.0')]: { name: { odd: 1 }, author: 5, source: 'javascript:window.harm=1', api: 3, drh: [] },
+    },
+    talk: [{ ...tutez, issue_url: 'https://api.github.com/x/issues/99999', html_url: 'https://github.com/x#1', created_at: NOW, body: '', body_html: '<p>QA says hello</p>' }],
+    releases: { [repo]: [
+      { tag_name: 'v99.0.0', published_at: NOW, html_url: mod.source + '/releases/tag/v99.0.0', body_html: '', assets: [{ name: 'a.zip', download_count: 1000 }] },
+    ] },
+  };
+  const read = () => page.run(id => ({
+    mods: all('.mods tbody tr').map(row => [one('.main a', row).textContent, one('.badge', row).textContent, (one('.cut', row) || one('td:last-child', row)).textContent]),
+    counted: window.asked.filter(url => url.startsWith('https://api.github.com/repos/')).length,
+    harm: Boolean(window.harm) || all('a').some(a => a.protocol === 'javascript:'),
+    foot: one('#foot').textContent,
+  }));
+  const rowOf = (seen, name) => (seen.mods.find(r => r[0] === name) || []).slice(1);
+
+  await start(page, home, { ...QUIET, wait: 150 }, false);
+  same('is there at once and stays as it is when nothing is new', await page.run(async () => {
+    const table = one('.mods table'), rows = all('.mods tbody tr').length;
+    await settled();
+    return [rows, table === one('.mods table'), one('#foot .warn') === null];
+  }), [data.mods.length, true, true]);
+
+  await start(page, home, news);
+  const first = await read();
+  same('shows a new review with its comment', rowOf(first, mod.name), ['Changes requested', 'QA asks for this']);
+  same('shows a mod that was just sent', rowOf(first, 'QA New Mod'), ['Pending review', 'QA says hello']);
+  await page.run(() => go('#/Qa-New-Dev/qa_odd_mod'));
+  await page.run(() => settled());
+  const odd = await page.run(() => [one('h1').firstChild.textContent, Boolean(window.harm) || all('a').some(a => a.protocol === 'javascript:')]);
+  same('an odd mod.json does no harm', [rowOf(first, 'qa_odd_mod')[0], first.harm, ...odd, first.mods.length], ['Pending review', false, 'qa_odd_mod', false, data.mods.length + 2]);
+  same('its developer has a profile', await page.run(async () => { await go('#/Qa-New-Dev'); return [one('h1').firstChild.textContent, all('.mods tbody tr').length]; }), ['Qa-New-Dev', 2]);
+  const own = await page.run(async address => {
+    await go(address);
+    await settled();
+    return one('.summary').innerText.replace(/\s+/g, ' ');
+  }, addressOf(mod));
+  same('asks for the index once while moving around', await page.run(() => window.asked.filter(url => url.includes('/search/')).length), 1);
+  check('a mod counts its downloads and finds a new release', own.includes('Git 99.0.0') && own.includes(`Total downloads ${(before + 1000).toLocaleString('en-US')}`), own);
+
+  await start(page, home, news);
+  const again = await read();
+  check('reads only once what stays the same', first.counted > 5 && again.counted === 0, [first.counted, again.counted]);
+  await start(page, home, { ...QUIET, down: true });
+  const away = await read();
+  same('keeps the last answer when GitHub is away', [away.mods.length, rowOf(away, mod.name)[0], away.foot.includes('could not be reached')], [data.mods.length + 2, 'Changes requested', true]);
+
+  const fresh = async scene => { await page.run(() => localStorage.clear()); await start(page, home, scene); return read(); };
+  const closed = item(pull.number, { state: 'closed', closed_at: NOW });
+  const late = { ...QUIET.catalog.find(e => e.id === mod.id), id: 'qa_late_mod', name: 'QA Late Mod' };
+  const poor = await fresh({ ...news, items: [closed], catalog: [...QUIET.catalog, late], slowCatalog: 150, core: 20, reset: Date.parse('2030-01-01T10:20:00') / 1000 });
+  same('leaves 20 reads for DRH Launcher and still shows the status', [poor.counted, rowOf(poor, mod.name)[0], poor.foot.includes('Try again after 10:20.')], [0, 'Closed', true]);
+  const few = await fresh({ ...news, core: 24 });
+  same('a slow catalog still arrives then', poor.mods.length, data.mods.length + 1);
+  same('stops in the middle when the reads run out', [few.counted, few.mods.length >= data.mods.length], [4, true]);
+  const nothing = await fresh({ ...QUIET, down: true });
+  same('works without any connection', nothing.mods.length, data.mods.length);
+
+  await page.run(() => localStorage.clear());
+  await start(page, home, { ...news, wait: 100 }, false);
+  same('an answer does not disturb who is typing', await page.run(async name => {
+    const box = one('.mods .box input');
+    box.focus(); box.value = name; box.oninput(); box.setSelectionRange(1, 2);
+    await settled();
+    const now = one('.mods .box input');
+    return [now !== box, document.activeElement === now, now.value, now.selectionStart, all('.mods tbody .main > a').map(a => a.textContent).includes(name)];
+  }, mod.name), [true, true, mod.name, 1, true]);
 }
 
 // The one-file copy, in a page without storage and without a site, like on a phone
@@ -415,8 +524,8 @@ async function checkPhoneFile(page) {
   ];
   const steps = [
     ['Data', checkData], ['Start page and search', checkStart], ['Every page', checkEveryPage], ['Sorting and filters', checkTables],
-    ['Buttons', checkButtons], ['Screen sizes', (page, url) => checkSizes(page, url, pictures)], ['Safety', checkSafety], ['Phone copy', checkPhoneFile],
-  ];
+    ['Buttons', checkButtons], ['Screen sizes', (page, url) => checkSizes(page, url, pictures)], ['Safety', checkSafety], ['Live from GitHub', checkLive], ['Phone copy', checkPhoneFile],
+  ].filter(([name]) => process.argv.length < 3 || process.argv.slice(2).some(word => name.toLowerCase().includes(word.toLowerCase())));
   await Promise.all(steps.map(([name, work]) => working.run(name, async () => {
     const page = await browser.openPage();
     try {

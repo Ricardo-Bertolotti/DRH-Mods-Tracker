@@ -68,13 +68,29 @@ Developer, Best version and Index check start hidden. Turn them on under Columns
 
 Favorites and columns are kept in your browser only. Another browser or phone starts without them.
 
+## How new the data is
+
+Each time you open or refresh the page, it asks GitHub what is new. That takes a second or two, and the table changes only when there is something new.
+
+| What | How new it is |
+| --- | --- |
+| Pull requests, reviews and comments | Read when you open the page |
+| Versions in the catalog | Read when you open the page |
+| Downloads and releases on a mod | Read when you open the mod |
+| Downloads and releases on a profile | Read when you open the profile, at most every half hour |
+| Downloads on All mods and Developers | From the last collection of everything, a few times a day |
+
+The bottom of the page says when GitHub was read, and when all downloads were counted.
+
+GitHub answers a visitor without an account 60 times an hour, and DRH Launcher uses the same answers. The page keeps what it has read and always leaves 20 for the launcher. When they run out, the bottom of the page says from what time it can read again, and the page shows what it knew before.
+
 ## On a phone
 
 The page follows the width of the screen. A table that does not fit turns into blocks, one for each row, and sorting moves to a list above them.
 
 ![A profile on a phone](pictures/phone-profile.png)
 
-To try it on a phone without internet, send the file `mobile/DRH-Mods-Tracker.html` to the phone and open it in a browser. It is the whole page in one file, with the data of the day it was made.
+To try it on a phone without internet, send the file `mobile/DRH-Mods-Tracker.html` to the phone and open it in a browser. It is the whole page in one file, with the data of the day it was made. With internet it reads the newest too.
 
 # Changing the page
 
@@ -85,6 +101,7 @@ To try it on a phone without internet, send the file `mobile/DRH-Mods-Tracker.ht
 | `src/index.html` | The frame of the page |
 | `src/style.css` | How it looks |
 | `src/app.js` | Everything it does |
+| `src/live.js` | Reads what is new from GitHub when the page is opened |
 | `src/data.js` | The data, made by a tool and never edited by hand |
 | `src/tools/build-data.js` | Collects the data from the catalog and GitHub |
 | `src/tools/serve.js` | Shows the page on your computer |
@@ -93,6 +110,7 @@ To try it on a phone without internet, send the file `mobile/DRH-Mods-Tracker.ht
 | `src/tools/make-pdf.js` | Makes the PDF of this guide |
 | `src/tools/browser.js` | Drives Edge or Chrome for the tests, the pictures and the PDF |
 | `src/qa/run.js` | The automatic tests |
+| `src/qa/fake-github.js` | Plays GitHub during the tests, so they need no internet |
 | `src/qa/results/` | The report and pictures of the last test run |
 | `docs/` | This guide, as `GUIDE.md` and `GUIDE.pdf` |
 | `mobile/` | The copy for phones |
@@ -109,6 +127,7 @@ Run these in the project folder, in PowerShell. Only the first one needs the Git
 | Refresh the data | `$env:GH_TOKEN = gh auth token; node src/tools/build-data.js` |
 | Open the page on `http://localhost:8766` | `node src/tools/serve.js` |
 | Run the tests | `node src/qa/run.js` |
+| Run only some groups of tests | `node src/qa/run.js live safety` |
 | Make the copy for phones | `node src/tools/one-file.js` |
 | Make the pictures | `node src/tools/make-pictures.js` |
 | Make the PDF of this guide | `node src/tools/make-pdf.js` |
@@ -117,7 +136,7 @@ After a change, make the copy for phones first and then run the tests.
 
 ## Automatic tests
 
-The tests open the page in Edge or Chrome without a window, use it like a person would, and compare what it shows with `data.js`. A run takes less than 15 seconds.
+The tests open the page in Edge or Chrome without a window, use it like a person would, and compare what it shows with `data.js`. A run takes less than 20 seconds.
 
 | Group | What is checked |
 | --- | --- |
@@ -127,17 +146,20 @@ The tests open the page in Edge or Chrome without a window, use it like a person
 | Sorting and filters | Every column of every table in both directions, Clear filters, tabs, lists and search |
 | Buttons | The copy icon on every mod, the star, Columns, and what is kept after a reload |
 | Screen sizes | Five pages at 24 widths from 320 to 3840, with nothing cut off, and the centered header |
-| Safety | Harmful code in a comment stays plain text, and the page asks no other site for anything |
+| Safety | Harmful code in a comment stays plain text, and the page asks nobody but GitHub for anything |
+| Live from GitHub | New reviews, mods and downloads show up, nothing is read twice, and the page works when GitHub is away or its answers run out |
 | Phone copy | The one-file copy works in a page without storage |
 
 The end of the run says how many checks passed. `src/qa/results/report.md` lists them all, with pictures of the main pages beside it. A failed check ends the run with an error.
 
 ## Where the data comes from
 
-`build-data.js` reads the public catalog of the index, its pull requests with their reviews, and the releases of each mod's repository. A developer is on the page when they own a mod or sent a pull request for one. The page itself only reads `data.js`, so visitors meet no GitHub limits.
+`build-data.js` reads the public catalog of the index, its pull requests with their reviews, and the releases of each mod's repository. A developer is on the page when they own a mod or sent a pull request for one. The page shows `data.js` at once.
+
+Then `live.js` asks GitHub what changed since `data.js` was made and puts it on top. It uses GitHub's search, the catalog and raw files first, because these do not count toward the 60 answers an hour. It reads a pull request in full only when it has changed, and keeps the result in the browser. Both files read a pull request by the same rules, which are at the top of `live.js`.
 
 ## Publishing
 
-The GitHub Action runs every half hour, on every push to `main`, and by hand from the Actions tab. It collects the data and publishes the page on GitHub Pages. On a push or a run by hand it also tests the page, and publishes nothing when a check fails.
+The GitHub Action runs on every push to `main`, by hand from the Actions tab, and on a timer. The timer asks for every half hour, but GitHub often waits several hours. That is fine, as the page reads what is new by itself. It collects the data and publishes the page on GitHub Pages. On a push or a run by hand it also tests the page, and publishes nothing when a check fails.
 
-GitHub pauses timed Actions after 60 days without a commit. If the date at the bottom of the page gets old, open the Actions tab and enable the Pages workflow again.
+GitHub pauses timed Actions after 60 days without a commit. If the date of the downloads at the bottom of the page gets old, open the Actions tab and enable the Pages workflow again.
